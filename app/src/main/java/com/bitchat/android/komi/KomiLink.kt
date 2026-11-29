@@ -49,6 +49,8 @@ object KomiLink {
     private const val MAX_QUEUED = 30
     private const val GREET_EVERY_MS = 60_000L
     private const val GREET_AGAIN_MS = 5 * 60_000L
+    /** Fields of a room message Komi's own (meta) fields can't replace; those travel as x_<name>. */
+    private val RESERVED = setOf("t", "room", "id", "name", "text", "human", "thread", "turn", "mentions", "local")
 
     data class Peer(val peerID: String, val nickname: String, val connected: Boolean)
 
@@ -124,17 +126,23 @@ object KomiLink {
      * Says [text] in the room as [name] (this phone's Komi, or the owner with [human]), to every member nearby, and shows
      * it in [ROOM_CHANNEL]. Returns the message id, or null when this phone isn't in a room.
      */
-    fun say(text: String, name: String? = null, human: Boolean = false, thread: String? = null, turn: Int = 0, mentions: List<String> = emptyList()): String? {
+    fun say(
+        text: String, name: String? = null, human: Boolean = false, thread: String? = null, turn: Int = 0,
+        mentions: List<String> = emptyList(),
+        /** Komi's own fields for a discussion (mode, phase, discussion id...), passed along as they are. */
+        meta: JSONObject? = null,
+    ): String? {
         val r = _room.value ?: return null
         val id = UUID.randomUUID().toString().take(12)
         val msg = JSONObject().put("t", "say").put("room", r.id).put("id", id).put("name", name ?: r.name)
             .put("text", text.take(MAX_TEXT)).put("human", human).put("thread", thread ?: id).put("turn", turn)
             .put("mentions", JSONArray(mentions))
+        meta?.let { m -> m.keys().forEach { k -> if (k !in RESERVED) msg.put("x_$k", m.get(k)) } }
         seen[id] = System.currentTimeMillis()
         for (m in members()) sendRaw(m.peerID, msg.toString())
         show(msg.optString("name"), text, mine = true)
         // The owner typing in #komi on this phone talks to this phone's Komi too, not only the others.
-        if (human) deliver(Incoming(mesh()?.myPeerID ?: "", msg.optString("name"), msg.toString()))
+        if (human) deliver(Incoming(mesh()?.myPeerID ?: "", msg.optString("name"), JSONObject(msg.toString()).put("local", true).toString()))
         return id
     }
 
