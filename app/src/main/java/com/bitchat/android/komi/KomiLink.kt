@@ -216,7 +216,11 @@ object KomiLink {
         if (seen.putIfAbsent(message.id, System.currentTimeMillis()) != null) return true
         trim(seen)
         val peerID = message.senderPeerID ?: return true
-        val o = runCatching { JSONObject(message.content.removePrefix(PREFIX)) }.getOrNull() ?: return true
+        // A long Komi message comes in parts (KomiParts); it's handled once all are in.
+        val content = if (message.content.startsWith(KomiParts.PART_PREFIX)) {
+            KomiParts.join(peerID, message.content) ?: return true
+        } else message.content
+        val o = runCatching { JSONObject(content.removePrefix(PREFIX)) }.getOrNull() ?: return true
         val peerKey = mesh()?.getPeerInfo(peerID)?.noisePublicKey
         val peerHex = peerKey?.let { ContactIdentityResolver.noiseKeyHex(it) }
         when (o.optString("t")) {
@@ -289,18 +293,20 @@ object KomiLink {
 
     private fun sendRaw(peerID: String, text: String): String? {
         val m = mesh() ?: return "KomBLE's mesh isn't running. Open KomBLE."
+        // A private message holds at most 255 bytes: longer Komi messages go in parts.
+        val wires = KomiParts.split(PREFIX + text).ifEmpty { return "That message is too long for the mesh." }
         if (!m.hasEstablishedSession(peerID)) {
             // The mesh drops a private message until the two phones finished their Noise handshake: hold it until then.
             val q = waitingForSession.getOrPut(peerID) { ArrayDeque() }
             synchronized(q) {
-                if (q.size >= MAX_QUEUED) q.removeFirst()
-                q.addLast(PREFIX + text)
+                wires.forEach { q.addLast(it) }
+                while (q.size > MAX_QUEUED * 4) q.removeFirst()
             }
             runCatching { m.initiateNoiseHandshake(peerID) }
             if (sessionWaiters.putIfAbsent(peerID, true) == null) scope.launch { sendWhenReady(peerID) }
             return null
         }
-        return runCatching { m.sendPrivateMessage(PREFIX + text, peerID, nickname(peerID) ?: peerID); null }
+        return runCatching { wires.forEach { m.sendPrivateMessage(it, peerID, nickname(peerID) ?: peerID) }; null }
             .getOrElse { "The mesh couldn't send it: ${it.message}" }
     }
 
