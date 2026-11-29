@@ -485,6 +485,9 @@ class BluetoothMeshService(private val context: Context) : TransportBridgeServic
                         .admitToAppState(message)
                 ) return
 
+                // KomBLE: Komi's messages (tasks and answers between the owner's Komi devices) go to Komi, not the chat.
+                if (com.bitchat.android.komi.KomiLink.consume(message)) return
+
                 // And forward to UI delegate if attached
                 delegate?.didReceiveMessage(message)
 

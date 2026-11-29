@@ -496,6 +496,12 @@ class ChatViewModel(
                 state.setUnreadPrivateMessages(unreadConversationIDs)
             } } catch (_: Exception) { }
         }
+        // KomBLE: the Komi room shows as #komi once this phone is in it.
+        viewModelScope.launch {
+            try { com.bitchat.android.komi.KomiLink.room.collect { r ->
+                if (r != null) channelManager.ensureJoinedQuietly(com.bitchat.android.komi.KomiLink.ROOM_CHANNEL, mesh.myPeerID)
+            } } catch (_: Exception) { }
+        }
         viewModelScope.launch {
             try { com.bitchat.android.services.AppStateStore.channelMessages.collect { byChannel ->
                 // Replace with store snapshot
@@ -998,6 +1004,17 @@ class ChatViewModel(
                 geohashViewModel.sendGeohashMessage(content, selectedLocationChannel.channel, mesh.myPeerID, state.getNicknameValue())
             } else {
                 // Send public/channel message via mesh
+                // KomBLE: the Komi room goes privately to the store's Komi devices, never to the public mesh.
+                if (currentChannelValue == com.bitchat.android.komi.KomiLink.ROOM_CHANNEL) {
+                    val id = com.bitchat.android.komi.KomiLink.say(content, name = state.getNicknameValue() ?: "owner", human = true,
+                        mentions = mentions)
+                    if (id == null) {
+                        messageManager.addMessage(BitchatMessage(sender = "system", content = "The Komi room isn't set up on this " +
+                            "phone yet: install Komi Phone Agent, sign in to Komers there, and it joins.", timestamp = Date(), isRelay = false))
+                    }
+                    onAccepted(id != null)
+                    return
+                }
                 if (currentChannelValue != null &&
                     channelManager.refuseSendIfPasswordProtected(currentChannelValue)
                 ) {

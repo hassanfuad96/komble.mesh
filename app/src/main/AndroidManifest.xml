@@ -178,6 +178,12 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
+        <!-- KomBLE: Komi Phone Agent's link to the mesh (KomiLinkService only answers Phone Agent, checked by its
+             signing certificate) -->
+        <service
+            android:name=".komi.KomiLinkService"
+            android:exported="true"
+            tools:ignore="ExportedService" />
         <!-- KomBLE: merchant printing -->
         <activity
             android:name=".merchant.MerchantPrintFailuresActivity"
