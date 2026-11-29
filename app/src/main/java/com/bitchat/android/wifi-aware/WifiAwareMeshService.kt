@@ -204,6 +204,9 @@ class WifiAwareMeshService(private val context: Context) : MeshService, Transpor
     }
 
     private fun handleMessageReceived(message: BitchatMessage): Boolean {
+        // KomBLE: Komi's messages go to Komi before admission, so they're never saved as private chats.
+        if (com.bitchat.android.komi.KomiLink.consume(message)) return false
+
         // Match BLE admission semantics: a private message rejected during panic or as a
         // duplicate must not create a notification after the conversation state was cleared.
         if (

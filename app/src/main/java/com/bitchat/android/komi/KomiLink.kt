@@ -49,6 +49,7 @@ object KomiLink {
     private const val MAX_QUEUED = 30
     private const val GREET_EVERY_MS = 60_000L
     private const val GREET_AGAIN_MS = 5 * 60_000L
+    private const val SESSION_WAIT_MS = 45_000L
     /** Fields of a room message Komi's own (meta) fields can't replace; those travel as x_<name>. */
     private val RESERVED = setOf("t", "room", "id", "name", "text", "human", "thread", "turn", "mentions", "local")
 
@@ -105,8 +106,11 @@ object KomiLink {
 
     private fun start(r: Room) {
         val changed = _room.value?.id != r.id
+        val renamed = _room.value?.name != r.name
         _room.value = r
         if (changed) members.clear()
+        // Greet everyone again now, so the others learn this phone's (new) name.
+        if (changed || renamed) greeted.clear()
         greeter?.cancel()
         greeter = scope.launch {
             while (isActive) {
@@ -140,7 +144,8 @@ object KomiLink {
         meta?.let { m -> m.keys().forEach { k -> if (k !in RESERVED) msg.put("x_$k", m.get(k)) } }
         seen[id] = System.currentTimeMillis()
         for (m in members()) sendRaw(m.peerID, msg.toString())
-        show(msg.optString("name"), text, mine = true)
+        // Only the owner's own lines show as theirs; this phone's Komi shows under its own name, like the others.
+        show(msg.optString("name"), text, mine = human)
         // The owner typing in #komi on this phone talks to this phone's Komi too, not only the others.
         if (human) deliver(Incoming(mesh()?.myPeerID ?: "", msg.optString("name"), JSONObject(msg.toString()).put("local", true).toString()))
         return id
@@ -182,6 +187,24 @@ object KomiLink {
         }
     }
 
+    /**
+     * The owner typing on another phone, as #komi shows it: "Owner-3fa1" for the phone whose Komi is "Komi-Pixel-3fa1".
+     * Short, since KomBLE cuts names after 15 characters, and never the Komi's own name, so it doesn't look like Komi.
+     */
+    internal fun ownerLabel(komiName: String): String {
+        val tag = komiName.substringAfterLast('-', "").takeIf { it.isNotEmpty() && it != komiName && it.length <= 6 }
+        return if (tag != null) "Owner-$tag" else "Owner"
+    }
+
+    /** A line from KomBLE itself in [ROOM_CHANNEL] (who joined). */
+    private fun showNotice(text: String) {
+        runCatching {
+            AppStateStore.addChannelMessage(ROOM_CHANNEL, BitchatMessage(
+                sender = "system", content = text, timestamp = Date(), isRelay = false, channel = ROOM_CHANNEL,
+            ))
+        }
+    }
+
     // ---------------------------------------------------------------------------------------------- incoming
 
     /**
@@ -205,7 +228,9 @@ object KomiLink {
                     return true
                 }
                 val known = members.containsKey(peerHex)
-                members[peerHex] = Member(peerID, o.optString("name").take(40).ifBlank { message.sender }, System.currentTimeMillis())
+                val name = o.optString("name").take(40).ifBlank { message.sender }
+                members[peerHex] = Member(peerID, name, System.currentTimeMillis())
+                if (!known) showNotice("$name is in the Komi room")
                 // Greet back once, so both know each other.
                 if (!known || System.currentTimeMillis() - (greeted[peerHex] ?: 0) > GREET_AGAIN_MS) greet(peerID, peerHex, r)
             }
@@ -217,7 +242,7 @@ object KomiLink {
                 // The name shown is the member's own (from its greeting), so another member can't speak as it.
                 val name = members[peerHex]?.name ?: message.sender
                 val text = o.optString("text").take(MAX_TEXT)
-                show(if (o.optBoolean("human")) "$name (owner)" else name, text, mine = false)
+                show(if (o.optBoolean("human")) ownerLabel(name) else name, text, mine = false)
                 deliver(Incoming(peerID, name, o.put("name", name).toString()))
             }
             "task", "answer" -> {
@@ -264,9 +289,52 @@ object KomiLink {
 
     private fun sendRaw(peerID: String, text: String): String? {
         val m = mesh() ?: return "KomBLE's mesh isn't running. Open KomBLE."
-        val nick = nickname(peerID) ?: peerID
-        return runCatching { m.sendPrivateMessage(PREFIX + text, peerID, nick); null }
+        if (!m.hasEstablishedSession(peerID)) {
+            // The mesh drops a private message until the two phones finished their Noise handshake: hold it until then.
+            val q = waitingForSession.getOrPut(peerID) { ArrayDeque() }
+            synchronized(q) {
+                if (q.size >= MAX_QUEUED) q.removeFirst()
+                q.addLast(PREFIX + text)
+            }
+            runCatching { m.initiateNoiseHandshake(peerID) }
+            if (sessionWaiters.putIfAbsent(peerID, true) == null) scope.launch { sendWhenReady(peerID) }
+            return null
+        }
+        return runCatching { m.sendPrivateMessage(PREFIX + text, peerID, nickname(peerID) ?: peerID); null }
             .getOrElse { "The mesh couldn't send it: ${it.message}" }
+    }
+
+    private val waitingForSession = ConcurrentHashMap<String, ArrayDeque<String>>()
+    private val sessionWaiters = ConcurrentHashMap<String, Boolean>()
+
+    /** Sends what waits for [peerID] once its session is up; gives up after [SESSION_WAIT_MS]. */
+    private suspend fun sendWhenReady(peerID: String) {
+        try {
+            val until = System.currentTimeMillis() + SESSION_WAIT_MS
+            var asked = System.currentTimeMillis()
+            while (System.currentTimeMillis() < until) {
+                val m = mesh() ?: break
+                if (m.hasEstablishedSession(peerID)) {
+                    val q = waitingForSession.remove(peerID) ?: return
+                    val texts = synchronized(q) { q.toList() }
+                    for (t in texts) runCatching { m.sendPrivateMessage(t, peerID, nickname(peerID) ?: peerID) }
+                    return
+                }
+                if (System.currentTimeMillis() - asked > 10_000L) {
+                    runCatching { m.initiateNoiseHandshake(peerID) }
+                    asked = System.currentTimeMillis()
+                }
+                delay(500)
+            }
+            waitingForSession.remove(peerID)
+            Log.w(TAG, "No secure session with $peerID in time: Komi messages to it were dropped")
+        } finally {
+            sessionWaiters.remove(peerID)
+            // Something queued after the last check: try again.
+            if (waitingForSession[peerID]?.isNotEmpty() == true && sessionWaiters.putIfAbsent(peerID, true) == null) {
+                scope.launch { sendWhenReady(peerID) }
+            }
+        }
     }
 
     private fun nickname(peerID: String): String? = mesh()?.getPeerNicknames()?.get(peerID)

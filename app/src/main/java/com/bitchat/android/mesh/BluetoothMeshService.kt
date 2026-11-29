@@ -478,15 +478,16 @@ class BluetoothMeshService(private val context: Context) : TransportBridgeServic
             
             // Callbacks
             override fun onMessageReceived(message: BitchatMessage) {
+                // KomBLE: Komi's messages (the Komi room, tasks and answers) go to Komi, before admission, so they're
+                // never saved as private chats.
+                if (com.bitchat.android.komi.KomiLink.consume(message)) return
+
                 // Private-message admission is authoritative. In particular, do not forward a
                 // callback or notify after panic mode rejected the message while wiping state.
                 if (
                     !com.bitchat.android.services.IncomingMessageAdmission
                         .admitToAppState(message)
                 ) return
-
-                // KomBLE: Komi's messages (tasks and answers between the owner's Komi devices) go to Komi, not the chat.
-                if (com.bitchat.android.komi.KomiLink.consume(message)) return
 
                 // And forward to UI delegate if attached
                 delegate?.didReceiveMessage(message)
