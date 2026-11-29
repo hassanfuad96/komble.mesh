@@ -21,6 +21,9 @@ import java.security.MessageDigest
  *  - REGISTER (replyTo): incoming Komi messages are sent to replyTo as INCOMING {peer_id, nickname, text}
  *  - NEARBY (replyTo, request_id) → NEARBY_RESULT {request_id, peers: ArrayList of "peerId\tnickname\tconnected"}
  *  - SEND {peer_id, text, request_id} (replyTo) → SEND_RESULT {request_id, error?}
+ *  - JOIN {room_id, room_key, name}: joins the store's Komi room (KomiLink)
+ *  - SAY {text, thread?, turn, mentions: ArrayList} (replyTo, request_id) → SEND_RESULT {request_id, error?}
+ *  - MEMBERS (replyTo, request_id) → NEARBY_RESULT {request_id, peers: "peerId\tname\ttrue"}
  */
 class KomiLinkService : Service() {
     companion object {
@@ -31,6 +34,9 @@ class KomiLinkService : Service() {
         const val SEND = 4
         const val SEND_RESULT = 5
         const val INCOMING = 6
+        const val JOIN = 7
+        const val SAY = 8
+        const val MEMBERS = 9
 
         /** Komi Phone Agent: its package and the SHA-256 of its signing certificate. */
         private const val PHONE_AGENT = "com.realmchat.phoneagent"
@@ -60,6 +66,20 @@ class KomiLinkService : Service() {
                 NEARBY -> reply(msg, NEARBY_RESULT, Bundle().apply {
                     putString("request_id", data.getString("request_id"))
                     putStringArrayList("peers", ArrayList(KomiLink.nearby().map { "${it.peerID}\t${it.nickname.replace('\t', ' ')}\t${it.connected}" }))
+                })
+                JOIN -> KomiLink.join(applicationContext, data.getString("room_id").orEmpty(), data.getString("room_key").orEmpty(),
+                    data.getString("name").orEmpty())
+                SAY -> {
+                    val id = KomiLink.say(data.getString("text").orEmpty(), thread = data.getString("thread"), turn = data.getInt("turn"),
+                        mentions = data.getStringArrayList("mentions").orEmpty())
+                    reply(msg, SEND_RESULT, Bundle().apply {
+                        putString("request_id", data.getString("request_id"))
+                        if (id == null) putString("error", "Not in the Komi room yet: Phone Agent joins it once it's online.") else putString("id", id)
+                    })
+                }
+                MEMBERS -> reply(msg, NEARBY_RESULT, Bundle().apply {
+                    putString("request_id", data.getString("request_id"))
+                    putStringArrayList("peers", ArrayList(KomiLink.members().map { "${it.peerID}\t${it.name.replace('\t', ' ')}\ttrue" }))
                 })
                 SEND -> {
                     val error = KomiLink.send(data.getString("peer_id").orEmpty(), data.getString("text").orEmpty())

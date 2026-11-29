@@ -81,6 +81,9 @@ class BitchatApplication : Application() {
 
         // TorManager already initialized above
 
+        // KomBLE: back into the store's Komi room (Komi Phone Agent joined it before).
+        try { com.bitchat.android.komi.KomiLink.restore(this) } catch (_: Exception) { }
+
         // KomBLE: react to merchant login/logout (order polling and auto print)
         try { com.bitchat.android.merchant.MerchantOrdersWorkScheduler.init(this) } catch (_: Exception) { }
     }

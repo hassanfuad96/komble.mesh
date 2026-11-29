@@ -86,6 +86,17 @@ class ChannelManager(
         return true
     }
     
+    /** KomBLE: puts [channel] in the channel list (for the Komi room) without switching to it. */
+    fun ensureJoinedQuietly(channel: String, myPeerID: String) {
+        if (state.getJoinedChannelsValue().contains(channel)) return
+        state.setJoinedChannels(state.getJoinedChannelsValue() + channel)
+        dataManager.addChannelMember(channel, myPeerID)
+        if (!state.getChannelMessagesValue().containsKey(channel)) {
+            state.setChannelMessages(state.getChannelMessagesValue() + (channel to emptyList()))
+        }
+        saveChannelData()
+    }
+
     fun leaveChannel(channel: String) {
         val updatedChannels = state.getJoinedChannelsValue().toMutableSet()
         updatedChannels.remove(channel)
