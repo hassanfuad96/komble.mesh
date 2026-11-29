@@ -133,6 +133,8 @@ object KomiLink {
         seen[id] = System.currentTimeMillis()
         for (m in members()) sendRaw(m.peerID, msg.toString())
         show(msg.optString("name"), text, mine = true)
+        // The owner typing in #komi on this phone talks to this phone's Komi too, not only the others.
+        if (human) deliver(Incoming(mesh()?.myPeerID ?: "", msg.optString("name"), msg.toString()))
         return id
     }
 
