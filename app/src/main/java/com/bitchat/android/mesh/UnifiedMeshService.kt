@@ -387,6 +387,8 @@ class UnifiedMeshService(
     }
 
     override fun didReceiveMessage(message: BitchatMessage) {
+        // KomBLE: Komi's messages (also over Wi-Fi Aware) go to Komi, not the chat.
+        if (com.bitchat.android.komi.KomiLink.consume(message)) return
         delegate?.didReceiveMessage(message)
     }
 
