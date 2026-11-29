@@ -106,8 +106,11 @@ object KomiLink {
 
     private fun start(r: Room) {
         val changed = _room.value?.id != r.id
+        val renamed = _room.value?.name != r.name
         _room.value = r
         if (changed) members.clear()
+        // Greet everyone again now, so the others learn this phone's (new) name.
+        if (changed || renamed) greeted.clear()
         greeter?.cancel()
         greeter = scope.launch {
             while (isActive) {
@@ -141,7 +144,8 @@ object KomiLink {
         meta?.let { m -> m.keys().forEach { k -> if (k !in RESERVED) msg.put("x_$k", m.get(k)) } }
         seen[id] = System.currentTimeMillis()
         for (m in members()) sendRaw(m.peerID, msg.toString())
-        show(msg.optString("name"), text, mine = true)
+        // Only the owner's own lines show as theirs; this phone's Komi shows under its own name, like the others.
+        show(msg.optString("name"), text, mine = human)
         // The owner typing in #komi on this phone talks to this phone's Komi too, not only the others.
         if (human) deliver(Incoming(mesh()?.myPeerID ?: "", msg.optString("name"), JSONObject(msg.toString()).put("local", true).toString()))
         return id
@@ -181,6 +185,15 @@ object KomiLink {
                 senderPeerID = if (mine) m?.myPeerID else null, channel = ROOM_CHANNEL,
             ))
         }
+    }
+
+    /**
+     * The owner typing on another phone, as #komi shows it: "Owner-3fa1" for the phone whose Komi is "Komi-Pixel-3fa1".
+     * Short, since KomBLE cuts names after 15 characters, and never the Komi's own name, so it doesn't look like Komi.
+     */
+    internal fun ownerLabel(komiName: String): String {
+        val tag = komiName.substringAfterLast('-', "").takeIf { it.isNotEmpty() && it != komiName && it.length <= 6 }
+        return if (tag != null) "Owner-$tag" else "Owner"
     }
 
     /** A line from KomBLE itself in [ROOM_CHANNEL] (who joined). */
@@ -229,7 +242,7 @@ object KomiLink {
                 // The name shown is the member's own (from its greeting), so another member can't speak as it.
                 val name = members[peerHex]?.name ?: message.sender
                 val text = o.optString("text").take(MAX_TEXT)
-                show(if (o.optBoolean("human")) "$name (owner)" else name, text, mine = false)
+                show(if (o.optBoolean("human")) ownerLabel(name) else name, text, mine = false)
                 deliver(Incoming(peerID, name, o.put("name", name).toString()))
             }
             "task", "answer" -> {
