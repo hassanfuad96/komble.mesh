@@ -22,7 +22,8 @@ import java.security.MessageDigest
  *  - NEARBY (replyTo, request_id) → NEARBY_RESULT {request_id, peers: ArrayList of "peerId\tnickname\tconnected"}
  *  - SEND {peer_id, text, request_id} (replyTo) → SEND_RESULT {request_id, error?}
  *  - JOIN {room_id, room_key, name}: joins the store's Komi room (KomiLink)
- *  - SAY {text, thread?, turn, mentions: ArrayList} (replyTo, request_id) → SEND_RESULT {request_id, error?}
+ *  - SAY {text, thread?, turn, mentions: ArrayList, meta?: JSON} (replyTo, request_id) → SEND_RESULT {request_id, error?};
+ *    meta's fields travel with the message as x_<name> (a discussion's mode, phase and id)
  *  - MEMBERS (replyTo, request_id) → NEARBY_RESULT {request_id, peers: "peerId\tname\ttrue"}
  */
 class KomiLinkService : Service() {
@@ -70,8 +71,9 @@ class KomiLinkService : Service() {
                 JOIN -> KomiLink.join(applicationContext, data.getString("room_id").orEmpty(), data.getString("room_key").orEmpty(),
                     data.getString("name").orEmpty())
                 SAY -> {
+                    val meta = data.getString("meta")?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }
                     val id = KomiLink.say(data.getString("text").orEmpty(), thread = data.getString("thread"), turn = data.getInt("turn"),
-                        mentions = data.getStringArrayList("mentions").orEmpty())
+                        mentions = data.getStringArrayList("mentions").orEmpty(), meta = meta)
                     reply(msg, SEND_RESULT, Bundle().apply {
                         putString("request_id", data.getString("request_id"))
                         if (id == null) putString("error", "Not in the Komi room yet: Phone Agent joins it once it's online.") else putString("id", id)
