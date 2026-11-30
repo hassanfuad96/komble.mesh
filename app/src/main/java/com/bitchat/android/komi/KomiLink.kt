@@ -53,7 +53,7 @@ object KomiLink {
     private const val GREET_AGAIN_MS = 5 * 60_000L
     private const val SESSION_WAIT_MS = 45_000L
     /** Fields of a room message Komi's own (meta) fields can't replace; those travel as x_<name>. */
-    private val RESERVED = setOf("t", "room", "id", "name", "text", "human", "thread", "turn", "mentions", "local")
+    private val RESERVED = setOf("t", "room", "id", "name", "text", "human", "thread", "turn", "mentions", "local", "via_name")
 
     data class Peer(val peerID: String, val nickname: String, val connected: Boolean)
 
@@ -137,6 +137,11 @@ object KomiLink {
         mentions: List<String> = emptyList(),
         /** Komi's own fields for a discussion (mode, phase, discussion id...), passed along as they are. */
         meta: JSONObject? = null,
+        /**
+         * Said by Komi Desktop (or the owner at the computer), carried into the mesh by this phone (Phone Agent's room
+         * bridge): shown under that name, as relayed by this phone.
+         */
+        viaName: String? = null,
     ): String? {
         val r = _room.value ?: return null
         val id = UUID.randomUUID().toString().take(12)
@@ -144,12 +149,15 @@ object KomiLink {
             .put("text", text.take(MAX_TEXT)).put("human", human).put("thread", thread ?: id).put("turn", turn)
             .put("mentions", JSONArray(mentions))
         meta?.let { m -> m.keys().forEach { k -> if (k !in RESERVED) msg.put("x_$k", m.get(k)) } }
+        val via = viaName?.trim()?.take(40)?.ifBlank { null }
+        via?.let { msg.put("via_name", it) }
         seen[id] = System.currentTimeMillis()
         for (m in members()) sendRaw(m.peerID, msg.toString())
-        // Only the owner's own lines show as theirs; this phone's Komi shows under its own name, like the others.
-        show(msg.optString("name"), text, mine = human)
+        // Only the owner's own lines show as theirs; this phone's Komi shows under its own name, like the others; a
+        // relayed line under the computer's name.
+        show(via ?: msg.optString("name"), text, mine = human && via == null)
         // The owner typing in #komi on this phone talks to this phone's Komi too, not only the others.
-        if (human) deliver(Incoming(mesh()?.myPeerID ?: "", msg.optString("name"), JSONObject(msg.toString()).put("local", true).toString()))
+        if (human && via == null) deliver(Incoming(mesh()?.myPeerID ?: "", msg.optString("name"), JSONObject(msg.toString()).put("local", true).toString()))
         return id
     }
 
@@ -248,7 +256,9 @@ object KomiLink {
                 // The name shown is the member's own (from its greeting), so another member can't speak as it.
                 val name = members[peerHex]?.name ?: message.sender
                 val text = o.optString("text").take(MAX_TEXT)
-                show(if (o.optBoolean("human")) ownerLabel(name) else name, text, mine = false)
+                // Relayed from Komi Desktop by this member: shown under the computer's name.
+                val via = o.optString("via_name").trim().take(40).ifBlank { null }
+                show(via ?: if (o.optBoolean("human")) ownerLabel(name) else name, text, mine = false)
                 deliver(Incoming(peerID, name, o.put("name", name).toString()))
             }
             "task", "answer" -> {
