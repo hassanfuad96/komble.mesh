@@ -794,6 +794,13 @@ class MainActivity : OrientationAwareActivity() {
      * Handle intents from notification clicks - open specific private chat or geohash chat
      */
     private fun handleNotificationIntent(intent: Intent) {
+        // KomBLE: Komi Phone Agent comes back here after looking at the phone, to carry on in the Komi room.
+        if (intent.getBooleanExtra(com.bitchat.android.komi.KomiLink.EXTRA_OPEN_ROOM, false) &&
+            com.bitchat.android.komi.KomiLink.room.value != null
+        ) {
+            chatViewModel.openKomiRoom()
+            return
+        }
         val shouldOpenPrivateChat = intent.getBooleanExtra(
             com.bitchat.android.ui.NotificationManager.EXTRA_OPEN_PRIVATE_CHAT, 
             false

@@ -44,6 +44,8 @@ object KomiLink {
     const val PREFIX = "⟦komi⟧"
     /** Where the owner reads and writes the room in KomBLE. */
     const val ROOM_CHANNEL = "#komi"
+    /** On KomBLE's main screen's intent: open [ROOM_CHANNEL] (Phone Agent coming back after a look at the phone). */
+    const val EXTRA_OPEN_ROOM = "com.komble.mesh.extra.OPEN_KOMI_ROOM"
     /** Mesh messages stay short. */
     const val MAX_TEXT = 1800
     private const val MAX_QUEUED = 30
