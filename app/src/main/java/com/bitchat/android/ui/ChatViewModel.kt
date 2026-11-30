@@ -697,6 +697,13 @@ class ChatViewModel(
     fun switchToChannel(channel: String?) {
         channelManager.switchToChannel(channel)
     }
+
+    /** KomBLE: shows the Komi room (#komi), quietly joined, without announcing it on the public mesh. */
+    fun openKomiRoom() {
+        val room = com.bitchat.android.komi.KomiLink.ROOM_CHANNEL
+        channelManager.ensureJoinedQuietly(room, mesh.myPeerID)
+        channelManager.switchToChannel(room)
+    }
     
     fun leaveChannel(channel: String) {
         channelManager.leaveChannel(channel)
